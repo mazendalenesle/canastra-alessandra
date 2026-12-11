@@ -1,0 +1,162 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src https://script.google.com https://script.googleusercontent.com">
+<meta name="referrer" content="no-referrer">
+<title>Canastra</title>
+<link rel="manifest" href="manifest.json">
+<link rel="apple-touch-icon" href="icone.png">
+<style>
+:root{--fundo:#f3f6f4;--texto:#15302a;--verde:#17634f;--caixa:#fff;--borda:#9db5ac}
+@media(prefers-color-scheme:dark){:root{--fundo:#10201c;--texto:#eef5f2;--verde:#2f8f74;--caixa:#1a302a;--borda:#456b5f;color-scheme:dark}}
+body{margin:0;background:var(--fundo);color:var(--texto);font:20px/1.4 system-ui,sans-serif}
+main{max-width:28rem;margin:auto;padding:1.25rem}
+[hidden]{display:none!important}
+h1{font-size:1.8rem}
+input,button{box-sizing:border-box;width:100%;font:inherit;padding:1rem;margin:.4rem 0;border-radius:12px;border:2px solid var(--borda);background:var(--caixa);color:var(--texto)}
+button.forte{background:var(--verde);border-color:var(--verde);color:#fff;font-weight:700}
+#lista button{text-align:left}
+.valor{font:1.5rem ui-monospace,monospace;overflow-wrap:anywhere;user-select:all}
+button:disabled{opacity:.5}
+</style>
+</head>
+<body>
+<main>
+<h1>📦 Canastra</h1>
+<p id="aviso" role="status"></p>
+
+<section id="entrada">
+  <input id="acesso" type="password" placeholder="Senha de acesso" autocomplete="off" autocapitalize="off">
+  <button class="forte" id="entrar">Entrar</button>
+</section>
+
+<section id="inicio" hidden>
+  <button class="forte" id="abrirLista">Ver senhas</button>
+  <button class="forte" id="abrirNova">Cadastrar nova senha</button>
+  <button id="sair">Sair</button>
+</section>
+
+<section id="senhas" hidden>
+  <button class="voltar">Voltar</button>
+  <input id="busca" type="search" placeholder="Procurar">
+  <div id="lista"></div>
+</section>
+
+<section id="detalhe" hidden>
+  <button id="voltarLista">Voltar</button>
+  <h2 id="dNome"></h2>
+  <p>Usuário</p><p class="valor" id="dUsuario"></p>
+  <p>Senha</p><p class="valor" id="dSenha"></p>
+  <button class="forte" id="copiar">Copiar senha</button>
+</section>
+
+<section id="nova" hidden>
+  <button class="voltar">Voltar</button>
+  <input id="nNome" placeholder="Título da senha" autocomplete="off">
+  <input id="nUsuario" placeholder="Nome de usuário (se tiver)" autocomplete="off" autocapitalize="off">
+  <input id="nSenha" placeholder="Senha" autocomplete="off" autocapitalize="off" spellcheck="false">
+  <button class="forte" id="salvar">Salvar senha</button>
+</section>
+</main>
+<script>
+// Cole aqui a URL da implantação (termina em /exec)
+const API_URL = 'COLE_A_URL_AQUI';
+const $ = id => document.getElementById(id);
+let token = null, ultimoToque = Date.now();
+
+function tela(id) {
+  document.querySelectorAll('section').forEach(s => s.hidden = s.id !== id);
+  if (id !== 'detalhe') ['dNome','dUsuario','dSenha'].forEach(i => $(i).textContent = '');
+  $('aviso').textContent = '';
+}
+
+function trancar(msg) {
+  token = null;
+  $('lista').textContent = '';
+  document.querySelectorAll('input').forEach(i => i.value = '');
+  tela('entrada');
+  $('aviso').textContent = msg || '';
+}
+
+async function api(dados) {
+  $('aviso').textContent = 'Aguarde…';
+  document.querySelectorAll('button').forEach(b => b.disabled = true);
+  const pedido = token;
+  try {
+    const r = await (await fetch(API_URL, { method: 'POST', body: JSON.stringify({ ...dados, token }) })).json();
+    if (token !== pedido) return null; // trancou enquanto esperava
+    $('aviso').textContent = '';
+    if (r.expirou) trancar(r.erro);
+    else if (!r.ok) $('aviso').textContent = r.erro;
+    return r.ok ? r : null;
+  } catch (e) {
+    $('aviso').textContent = 'Sem conexão. Se estava salvando, confira a lista antes de repetir.';
+    return null;
+  } finally {
+    document.querySelectorAll('button').forEach(b => b.disabled = false);
+  }
+}
+
+$('entrar').onclick = async () => {
+  const r = await api({ acao: 'entrar', senha: $('acesso').value });
+  $('acesso').value = '';
+  if (r) { token = r.token; ultimoToque = Date.now(); tela('inicio'); }
+};
+$('acesso').onkeydown = e => { if (e.key === 'Enter') $('entrar').click(); };
+
+$('abrirLista').onclick = async () => {
+  const r = await api({ acao: 'listar' });
+  if (!r) return;
+  $('lista').textContent = '';
+  $('busca').value = '';
+  r.itens.forEach(item => {
+    const b = document.createElement('button');
+    b.textContent = item.nome;
+    b.onclick = () => abrir(item);
+    $('lista').append(b);
+  });
+  tela('senhas');
+  if (!r.itens.length) $('aviso').textContent = 'Nenhuma senha cadastrada ainda.';
+};
+
+async function abrir(item) {
+  const r = await api({ acao: 'ver', linha: item.linha, nome: item.nome });
+  if (!r) return;
+  tela('detalhe');
+  $('dNome').textContent = item.nome;
+  $('dUsuario').textContent = r.usuario || '(sem usuário)';
+  $('dSenha').textContent = r.senha;
+}
+
+$('busca').oninput = () => {
+  const t = $('busca').value.toLowerCase();
+  [...$('lista').children].forEach(b => b.hidden = !b.textContent.toLowerCase().includes(t));
+};
+$('copiar').onclick = () => navigator.clipboard.writeText($('dSenha').textContent)
+  .then(() => $('aviso').textContent = 'Senha copiada.')
+  .catch(() => $('aviso').textContent = 'Segure o dedo na senha para copiar.');
+$('voltarLista').onclick = () => tela('senhas');
+document.querySelectorAll('.voltar').forEach(b => b.onclick = () => tela('inicio'));
+$('abrirNova').onclick = () => tela('nova');
+
+$('salvar').onclick = async () => {
+  const r = await api({ acao: 'salvar', nome: $('nNome').value, usuario: $('nUsuario').value, senha: $('nSenha').value });
+  if (!r) return;
+  ['nNome','nUsuario','nSenha'].forEach(i => $(i).value = '');
+  tela('inicio');
+  $('aviso').textContent = 'Senha salva.';
+};
+
+$('sair').onclick = async () => { await api({ acao: 'sair' }); trancar(); };
+
+// Trava após 2 minutos sem uso
+function conferir() { if (token && Date.now() - ultimoToque > 120000) trancar('Travado por segurança.'); }
+['pointerdown','keydown','input','scroll'].forEach(ev =>
+  addEventListener(ev, () => { conferir(); ultimoToque = Date.now(); }, true));
+document.addEventListener('visibilitychange', conferir);
+setInterval(conferir, 5000);
+</script>
+</body>
+</html>
